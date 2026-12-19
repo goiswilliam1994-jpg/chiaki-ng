@@ -8,14 +8,15 @@
 #include <string>
 
 extern "C" {
+#include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/mem.h>
 #include <libavutil/time.h>
 }
 
-Passthrough::Passthrough(int port, ChiakiFfmpegDecoder *decoder, ChiakiLog *log)
-	: decoder(decoder), log(log)
+Passthrough::Passthrough(int port, ChiakiFfmpegDecoder *decoder, ChiakiLog *log, bool combine_header)
+	: decoder(decoder), log(log), combine_header(combine_header)
 {
 	// pkt_size: seven whole 188-byte TS packets per datagram
 	std::string url = "udp://127.0.0.1:" + std::to_string(port) + "?pkt_size=1316";
@@ -78,8 +79,29 @@ Passthrough::~Passthrough()
 bool Passthrough::VideoSampleCb(uint8_t *buf, size_t buf_size, int32_t frames_lost, bool frame_recovered, void *user)
 {
 	auto passthrough = static_cast<Passthrough *>(user);
-	if(passthrough->open)
-		passthrough->Write(buf, buf_size);
+	const bool header = passthrough->open && passthrough->Write(buf, buf_size);
+	if(passthrough->combine_header)
+	{
+		// On a profile switch the receiver delivers SPS/PPS separately.
+		// Feed the software decoder one complete access unit. The muxer
+		// has already handled the original sample above.
+		auto &pending = passthrough->decoder_header;
+		if(header)
+		{
+			pending = passthrough->parameter_sets;
+			return true;
+		}
+		if(!pending.empty())
+		{
+			std::vector<uint8_t> frame;
+			frame.swap(pending);
+			frame.insert(frame.end(), buf, buf + buf_size);
+			const size_t size = frame.size();
+			frame.resize(size + AV_INPUT_BUFFER_PADDING_SIZE, 0);
+			return chiaki_ffmpeg_decoder_video_sample_cb(frame.data(), size, frames_lost,
+					frame_recovered, passthrough->decoder);
+		}
+	}
 	return chiaki_ffmpeg_decoder_video_sample_cb(buf, buf_size, frames_lost, frame_recovered, passthrough->decoder);
 }
 
@@ -120,7 +142,7 @@ int64_t Passthrough::Now90k()
 	return (now_us - start_us) * 9 / 100;
 }
 
-void Passthrough::Write(const uint8_t *buf, size_t size)
+bool Passthrough::Write(const uint8_t *buf, size_t size)
 {
 	std::lock_guard<std::mutex> lock(mux_mutex);
 	while(size && !buf[size - 1]) // chiaki keeps zero padding after the data
@@ -145,7 +167,7 @@ void Passthrough::Write(const uint8_t *buf, size_t size)
 		// The stream header: kept so every later key frame carries it, for viewers who join mid-stream
 		if(has_parameter_sets)
 			parameter_sets.assign(buf, buf + size);
-		return;
+		return has_parameter_sets;
 	}
 	bool key = slice_type == 5;
 	if(key && !has_parameter_sets && !parameter_sets.empty())
@@ -156,6 +178,7 @@ void Passthrough::Write(const uint8_t *buf, size_t size)
 		size = joined.size();
 	}
 	Send(0, buf, size, Now90k(), key);
+	return false;
 }
 
 void Passthrough::WriteAudio(const uint8_t *buf, size_t size)

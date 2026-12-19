@@ -22,7 +22,7 @@ struct AVPacket;
 class Passthrough
 {
 	public:
-		Passthrough(int port, ChiakiFfmpegDecoder *decoder, ChiakiLog *log);
+		Passthrough(int port, ChiakiFfmpegDecoder *decoder, ChiakiLog *log, bool combine_header);
 		~Passthrough();
 		static bool VideoSampleCb(uint8_t *buf, size_t buf_size, int32_t frames_lost, bool frame_recovered, void *user);
 		/** A sink that copies each Opus packet out, then hands it to inner (the session's Opus decoder). */
@@ -31,13 +31,15 @@ class Passthrough
 	private:
 		static void AudioHeaderCb(ChiakiAudioHeader *header, void *user);
 		static void AudioFrameCb(uint8_t *buf, size_t buf_size, void *user);
-		void Write(const uint8_t *buf, size_t size);
+		bool Write(const uint8_t *buf, size_t size); // true for a standalone H.264 header
 		void WriteAudio(const uint8_t *buf, size_t size);
 		int64_t Now90k();
 		void Send(int stream, const uint8_t *buf, size_t size, int64_t pts, bool key);
 
 		ChiakiFfmpegDecoder *decoder;
 		ChiakiLog *log;
+		bool combine_header;
+		std::vector<uint8_t> decoder_header;
 		ChiakiAudioSink audio_inner = {};
 		AVFormatContext *mux = nullptr;
 		AVPacket *packet = nullptr;

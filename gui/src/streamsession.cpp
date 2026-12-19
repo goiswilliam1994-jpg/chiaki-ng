@@ -453,7 +453,7 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 		chiaki_log_sniffer_fini(&sniffer);
 		ffmpeg_decoder->log = GetChiakiLog();
 		if(passthrough_port)
-			passthrough = new Passthrough(passthrough_port, ffmpeg_decoder, GetChiakiLog());
+			passthrough = new Passthrough(passthrough_port, ffmpeg_decoder, GetChiakiLog(), software_passthrough);
 #if CHIAKI_LIB_ENABLE_PI_DECODER
 	}
 #endif
