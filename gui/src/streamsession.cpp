@@ -419,7 +419,11 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	{
 		if(qEnvironmentVariableIntValue("CHIAKI_PASSTHROUGH_720P") == 1)
 		{
-			chiaki_connect_video_profile_preset(&video_profile, CHIAKI_VIDEO_RESOLUTION_PRESET_720p, CHIAKI_VIDEO_FPS_PRESET_30);
+			// Allow a faster source when window capture drops samples at 30 Hz.
+			const bool fast = qEnvironmentVariableIntValue("CHIAKI_PASSTHROUGH_60FPS") == 1;
+			chiaki_connect_video_profile_preset(&video_profile, CHIAKI_VIDEO_RESOLUTION_PRESET_720p,
+					fast ? CHIAKI_VIDEO_FPS_PRESET_60 : CHIAKI_VIDEO_FPS_PRESET_30);
+			CHIAKI_LOGI(GetChiakiLog(), "Passthrough: 720p source at %u fps", (unsigned int)video_profile.max_fps);
 			video_profile.bitrate = 6000;
 		}
 		CHIAKI_LOGI(GetChiakiLog(), "Passthrough: software H.264 decoder selected");
