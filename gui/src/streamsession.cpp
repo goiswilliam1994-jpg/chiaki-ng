@@ -409,6 +409,21 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	packet_loss_max = connect_info.packet_loss_max;
 	// CHIAKI_PASSTHROUGH_PORT=n also sends the console's video, as is, to 127.0.0.1:n (see passthrough.h)
 	int passthrough_port = qEnvironmentVariableIntValue("CHIAKI_PASSTHROUGH_PORT");
+	// Some D3D11VA drivers render only part of a multi-slice AVC frame.
+	// Opt in for this stream only. Never write to shared decoder settings.
+	const bool software_passthrough = passthrough_port > 0 && passthrough_port < 65535
+		&& chiaki_target_is_ps5(connect_info.target)
+		&& qEnvironmentVariableIntValue("CHIAKI_PASSTHROUGH_SOFTWARE") == 1;
+	auto video_profile = connect_info.video_profile;
+	if(software_passthrough)
+	{
+		if(qEnvironmentVariableIntValue("CHIAKI_PASSTHROUGH_720P") == 1)
+		{
+			chiaki_connect_video_profile_preset(&video_profile, CHIAKI_VIDEO_RESOLUTION_PRESET_720p, CHIAKI_VIDEO_FPS_PRESET_30);
+			video_profile.bitrate = 6000;
+		}
+		CHIAKI_LOGI(GetChiakiLog(), "Passthrough: software H.264 decoder selected");
+	}
 	ChiakiErrorCode err;
 #if CHIAKI_LIB_ENABLE_PI_DECODER
 	if(connect_info.decoder == Decoder::Pi)
@@ -426,9 +441,9 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 		err = chiaki_ffmpeg_decoder_init(ffmpeg_decoder,
 				chiaki_log_sniffer_get_log(&sniffer),
 				chiaki_target_is_ps5(connect_info.target) && !passthrough_port ? connect_info.video_profile.codec : CHIAKI_CODEC_H264,
-				connect_info.video_profile.max_fps,
-				connect_info.hw_decoder.isEmpty() ? NULL : connect_info.hw_decoder.toUtf8().constData(),
-				connect_info.hw_device_ctx, FfmpegFrameCb, this);
+				video_profile.max_fps,
+				(software_passthrough || connect_info.hw_decoder.isEmpty()) ? NULL : connect_info.hw_decoder.toUtf8().constData(),
+				software_passthrough ? nullptr : connect_info.hw_device_ctx, FfmpegFrameCb, this);
 		if(err != CHIAKI_ERR_SUCCESS)
 		{
 			QString log = QString::fromUtf8(chiaki_log_sniffer_get_buffer(&sniffer));
@@ -476,7 +491,7 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	ChiakiConnectInfo chiaki_connect_info = {};
 	chiaki_connect_info.ps5 = chiaki_target_is_ps5(connect_info.target);
 	chiaki_connect_info.host = host_str.constData();
-	chiaki_connect_info.video_profile = connect_info.video_profile;
+	chiaki_connect_info.video_profile = video_profile;
 	if(passthrough_port)
 		chiaki_connect_info.video_profile.codec = CHIAKI_CODEC_H264; // what browsers decode
 	chiaki_connect_info.video_profile_auto_downgrade = true;
